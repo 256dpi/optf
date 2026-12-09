@@ -18,11 +18,6 @@ type Header struct {
 	// Optf is the version of the document format.
 	Optf int `json:"optf"`
 
-	// Lock is Terraform's lock info while a run holds the lock, and null
-	// otherwise. It is kept as Terraform sent it, as a held lock is answered
-	// with it.
-	Lock json.RawMessage `json:"lock"`
-
 	// Secrets maps a variable name to its value.
 	Secrets map[string]string `json:"secrets"`
 
@@ -153,35 +148,6 @@ func (d *Document) SetState(data []byte) error {
 	}
 
 	return nil
-}
-
-// Locked returns whether a run holds the lock.
-func (d *Document) Locked() bool {
-	return len(d.Header.Lock) > 0 && string(d.Header.Lock) != "null"
-}
-
-// LockID returns the ID of the held lock, or an empty string.
-func (d *Document) LockID() string {
-	if !d.Locked() {
-		return ""
-	}
-	var info struct {
-		ID string `json:"ID"`
-	}
-	_ = json.Unmarshal(d.Header.Lock, &info)
-	return info.ID
-}
-
-// LockSummary describes the held lock for a message.
-func (d *Document) LockSummary() string {
-	var info struct {
-		ID        string `json:"ID"`
-		Operation string `json:"Operation"`
-		Who       string `json:"Who"`
-		Created   string `json:"Created"`
-	}
-	_ = json.Unmarshal(d.Header.Lock, &info)
-	return fmt.Sprintf("ID %s, %s by %s since %s", info.ID, info.Operation, info.Who, info.Created)
 }
 
 // digest returns the MD5 digest of data in base64.

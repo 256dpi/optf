@@ -40,7 +40,6 @@ func TestDocumentRoundTrip(t *testing.T) {
 	assert.Equal(t, testState, string(parsed.State))
 	assert.Equal(t, doc.Header.Secrets, parsed.Header.Secrets)
 	assert.Equal(t, doc.Header.State, parsed.Header.State)
-	assert.False(t, parsed.Locked())
 }
 
 func TestDocumentEmpty(t *testing.T) {
@@ -51,7 +50,7 @@ func TestDocumentEmpty(t *testing.T) {
 
 	data, err := doc.Encode()
 	require.NoError(t, err)
-	assert.Equal(t, `{"optf":1,"lock":null,"secrets":{},"state":null}`+"\n", string(data))
+	assert.Equal(t, `{"optf":1,"secrets":{},"state":null}`+"\n", string(data))
 
 	doc, err = ParseDocument(data)
 	require.NoError(t, err)
@@ -75,7 +74,7 @@ func TestDocumentDamaged(t *testing.T) {
 	assert.ErrorContains(t, err, "does not match the MD5")
 
 	// state without header record
-	_, err = ParseDocument([]byte(`{"optf":1,"lock":null,"secrets":{},"state":null}` + "\n{}"))
+	_, err = ParseDocument([]byte(`{"optf":1,"secrets":{},"state":null}` + "\n{}"))
 	assert.ErrorContains(t, err, "records none")
 
 	// unknown format
@@ -87,23 +86,13 @@ func TestDocumentDamaged(t *testing.T) {
 	assert.ErrorContains(t, err, "the header is not JSON")
 }
 
-func TestDocumentLock(t *testing.T) {
-	doc := NewDocument()
-	doc.Header.Lock = []byte(`{"ID":"l1","Operation":"OperationTypeApply","Who":"me@host","Created":"2026-12-09T00:00:00Z"}`)
-	assert.True(t, doc.Locked())
-	assert.Equal(t, "l1", doc.LockID())
-	assert.Equal(t, "ID l1, OperationTypeApply by me@host since 2026-12-09T00:00:00Z", doc.LockSummary())
+func TestDocumentOldLock(t *testing.T) {
+	// documents from before the lock moved to the machine still read
+	doc, err := ParseDocument([]byte(`{"optf":1,"lock":{"ID":"l1"},"secrets":{"a":"b"},"state":null}` + "\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "b", doc.Header.Secrets["a"])
 
 	data, err := doc.Encode()
 	require.NoError(t, err)
-	parsed, err := ParseDocument(data)
-	require.NoError(t, err)
-	assert.Equal(t, "l1", parsed.LockID())
-
-	parsed.Header.Lock = nil
-	data, err = parsed.Encode()
-	require.NoError(t, err)
-	parsed, err = ParseDocument(data)
-	require.NoError(t, err)
-	assert.False(t, parsed.Locked())
+	assert.Equal(t, `{"optf":1,"secrets":{"a":"b"},"state":null}`+"\n", string(data))
 }

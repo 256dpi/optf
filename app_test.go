@@ -19,6 +19,7 @@ const testSecret = "sk_live_0123456789"
 type testApp struct {
 	t      *testing.T
 	dir    string
+	locks  string
 	store  *memoryStore
 	stdout bytes.Buffer
 	stderr bytes.Buffer
@@ -54,7 +55,7 @@ output "leak" {
 `, freePort(t), sensitive),
 	})
 
-	return &testApp{t: t, dir: dir, store: &memoryStore{}}
+	return &testApp{t: t, dir: dir, locks: t.TempDir(), store: &memoryStore{}}
 }
 
 func (ta *testApp) run(stdin string, args ...string) (int, error) {
@@ -69,6 +70,7 @@ func (ta *testApp) run(stdin string, args ...string) (int, error) {
 		Open: func(context.Context, *Config) (Store, error) {
 			return ta.store, nil
 		},
+		LockDir: ta.locks,
 	}
 
 	// prepare input
@@ -112,7 +114,7 @@ func TestApp(t *testing.T) {
 	require.Equal(t, 0, code)
 	assert.Equal(t, "NAME    STATUS\nsecret  set\n", ta.stdout.String())
 
-	// apply, locking, storing the state and masking the leaked output
+	// apply, storing the state and masking the leaked output
 	saves := ta.store.saves
 	code, err = ta.run("", "apply", "-input=false", "-auto-approve")
 	require.NoError(t, err)
@@ -120,9 +122,8 @@ func TestApp(t *testing.T) {
 	assert.Contains(t, ta.stdout.String(), "Apply complete! Resources: 1 added")
 	assert.Contains(t, ta.stdout.String(), `leak = "`+concealed+`"`)
 	assert.NotContains(t, ta.stdout.String()+ta.stderr.String(), testSecret)
-	assert.GreaterOrEqual(t, ta.store.saves-saves, 3, "lock, state and unlock")
+	assert.Greater(t, ta.store.saves, saves)
 	doc := ta.store.document(t)
-	assert.False(t, doc.Locked())
 	require.NotNil(t, doc.Header.State)
 	assert.Equal(t, uint64(1), doc.Header.State.Serial)
 	assert.Contains(t, string(doc.State), `"type": "terraform_data"`)
@@ -133,10 +134,12 @@ func TestApp(t *testing.T) {
 	require.Equal(t, 0, code)
 	assert.Equal(t, "terraform_data.x\n", ta.stdout.String())
 
-	// a second plan shows no changes
+	// a second plan shows no changes and writes nothing
+	saves = ta.store.saves
 	code, err = ta.run("", "plan", "-input=false", "-detailed-exitcode")
 	require.NoError(t, err)
 	assert.Equal(t, 0, code, ta.stdout.String()+ta.stderr.String())
+	assert.Equal(t, saves, ta.store.saves)
 
 	// saved plans are refused
 	code, err = ta.run("", "plan", "-out=plan")
@@ -181,25 +184,29 @@ func TestAppLocked(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 
-	// another run holds the lock
-	ta.store.write(t, func(doc *Document) {
-		doc.Header.Lock = []byte(`{"ID":"other","Operation":"OperationTypeApply","Info":"","Who":"someone@elsewhere","Version":"1.5.7","Created":"2026-12-09T00:00:00Z","Path":""}`)
-	})
+	// another optf on this machine holds the document's lock
+	lock, err := AcquireLock(ta.locks, &Config{Vault: "Test", Item: "test"}, "apply")
+	require.NoError(t, err)
 
-	// a secret cannot be set meanwhile
+	// a secret cannot be set meanwhile, nor can a run start
 	code, err = ta.run(testSecret, "sec", "set", "secret")
 	assert.Equal(t, 1, code)
-	assert.ErrorContains(t, err, "a run holds the lock (ID other")
-
-	// nor can Terraform take the lock
-	code, err = ta.run("", "apply", "-input=false", "-auto-approve", "-lock-timeout=0s", "-var=secret=x")
-	require.NoError(t, err)
+	assert.ErrorContains(t, err, "another optf is using the document Test/test: optf apply, process")
+	code, err = ta.run("", "plan", "-input=false")
 	assert.Equal(t, 1, code)
-	assert.Contains(t, ta.stderr.String(), "HTTP remote state already locked: ID=other")
+	assert.ErrorContains(t, err, "another optf is using the document Test/test")
 
-	// force-unlock clears it
-	code, err = ta.run("", "force-unlock", "-force", "other")
+	// listing the secrets needs no lock
+	code, err = ta.run("", "sec", "ls")
 	require.NoError(t, err)
-	assert.Equal(t, 0, code, ta.stdout.String()+ta.stderr.String())
-	assert.False(t, ta.store.document(t).Locked())
+	assert.Equal(t, 0, code)
+
+	// once released, both work
+	lock.Release()
+	code, err = ta.run(testSecret, "sec", "set", "secret")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	code, err = ta.run("", "plan", "-input=false")
+	require.NoError(t, err)
+	assert.Equal(t, 0, code)
 }

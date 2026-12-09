@@ -32,6 +32,7 @@ func TestMain(m *testing.M) {
 			Open: func(context.Context, *Config) (Store, error) {
 				return &fileStore{path: path}, nil
 			},
+			LockDir: filepath.Join(filepath.Dir(path), "locks"),
 		}
 		code, err := app.Main(os.Args[1:])
 		if err != nil {
@@ -144,6 +145,13 @@ func (p *process) document() *Document {
 	return doc
 }
 
+// unlocked checks that no optf holds the document's lock.
+func (p *process) unlocked() {
+	lock, err := AcquireLock(filepath.Join(filepath.Dir(p.store), "locks"), &Config{Vault: "Test", Item: "test"}, "test")
+	require.NoError(p.t, err)
+	lock.Release()
+}
+
 // waitFor waits until the output contains text.
 func waitFor(t *testing.T, out *syncBuffer, text string) {
 	deadline := time.Now().Add(30 * time.Second)
@@ -172,10 +180,10 @@ func TestInterruptPipes(t *testing.T) {
 	err := cmd.Wait()
 	assert.Error(t, err)
 
-	// optf served until Terraform stored its state and released the lock
+	// optf served until Terraform stored its state, and released its lock
 	assert.Contains(t, out.String(), "Interrupt received")
+	p.unlocked()
 	doc := p.document()
-	assert.False(t, doc.Locked())
 	require.NotNil(t, doc.Header.State)
 	assert.Contains(t, string(doc.State), `"name": "a"`)
 	assert.NoFileExists(t, filepath.Join(p.dir, "errored.tfstate"))
@@ -224,8 +232,8 @@ func TestTerminal(t *testing.T) {
 	assert.Contains(t, out.String(), "\x1b[")
 	assert.Contains(t, out.String(), "Interrupt received")
 	assert.NotContains(t, out.String(), testSecret)
+	p.unlocked()
 	doc := p.document()
-	assert.False(t, doc.Locked())
 	require.NotNil(t, doc.Header.State)
 	assert.Contains(t, string(doc.State), `"name": "a"`)
 

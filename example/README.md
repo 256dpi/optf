@@ -16,9 +16,9 @@ All commands run in this directory.
 - **Set the secrets.** `optf sec ls` lists `api_key` and `db_password` as missing. `optf sec set` prompts for both, hidden; `echo value | optf sec set api_key` sets one from stdin. Neither ever prints a value.
 - **Apply.** `optf apply`. The output `api_key` shows `<concealed by optf>`: Terraform prints the key there, as its sensitivity does not reach a `terraform_data`'s output, and optf masks it.
 - **Look at the document.** Download `optf-example` from 1Password: `head -1 optf-example | jq` shows the header with the secrets and the state's size, MD5 and serial, and `tail -n +2 optf-example` the state exactly as Terraform wrote it. Each apply adds a version to the item's history in 1Password.
-- **No changes.** `optf plan` again shows no changes, and the unchanged state is not written again. Taking and releasing the lock are writes of their own, though, so each run adds two versions to the item's history.
-- **Interrupt.** `optf apply -var delay=20`, confirm, and press Ctrl-C while the slow resource sleeps. Terraform stops cleanly, and `optf state list` shows what it stored; the item's header shows `"lock":null` again.
-- **The lock.** Run `optf apply -var delay=30` and, while it sleeps, `optf sec set api_key` in a second terminal: it is refused while the run holds the lock. A second `optf plan` in the same directory does not even start, as the first run holds the port. A lock left behind is cleared with `optf force-unlock <ID>`.
+- **No changes.** `optf plan` again shows no changes and writes nothing, so the item's history does not grow.
+- **Interrupt.** `optf apply -var delay=20`, confirm, and press Ctrl-C while the slow resource sleeps. Terraform stops cleanly, and `optf state list` shows what it stored.
+- **The lock.** Run `optf apply -var delay=30` and, while it sleeps, `optf sec set api_key` or `optf plan` in a second terminal: both are refused at once, naming the run that holds the document. Once the first run ends, however it ends, they work again.
 - **Refusals.** Remove `sensitive = true` from `db_password`: optf refuses to run and names it. `optf plan -out=plan` is refused, as a saved plan holds the variables in plain text.
 - **Plain Terraform.** `terraform plan` fails with "connection refused": without optf there is no state, rather than an empty one.
 - **OpenTofu.** With OpenTofu installed (`brew install opentofu`), add `&engine=tofu` to the address and run `optf init -reconfigure`: the same commands then run OpenTofu on the same document.

@@ -45,7 +45,7 @@ A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one t
 **The document.** One file in two parts: a header of one line of compact JSON, then, after its newline, the state exactly as Terraform posted it. optf never decodes and re-encodes the state, so it stays byte for byte what Terraform wrote.
 
 ```
-{"optf":1,"lock":null,"secrets":{"stripe_key":"sk_live_…"},"state":{"size":2841127,"md5":"…","serial":812,"lineage":"…"}}
+{"optf":1,"secrets":{"stripe_key":"sk_live_…"},"state":{"size":2841127,"md5":"…","serial":812,"lineage":"…"}}
 {
   "version": 4,
   …
@@ -54,9 +54,11 @@ A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one t
 
 The header records the state's size and MD5, which catch a truncated or damaged document on read, and its serial and lineage. 1Password's item history keeps the earlier versions and restores them in the app. Without optf, `tail -n +2` on the downloaded document gives the state file and `head -1 | jq` the header.
 
-**A run.** optf reads the backend address from the root module, reads the document, serves the state on `127.0.0.1` at the address's port, and runs Terraform with the secrets as variables and the lock address and a token made for the run in `TF_HTTP_*`. Every request must carry the token, so no other local process can read the state off the port. When Terraform exits, optf stops serving and exits with Terraform's exit code.
+**A run.** optf reads the backend address from the root module, takes the document's lock, reads the document, serves the state on `127.0.0.1` at the address's port, and runs Terraform with the secrets as variables and a token made for the run in `TF_HTTP_*`. Every request must carry the token, so no other local process can read the state off the port. When Terraform exits, optf stops serving and exits with Terraform's exit code.
 
-**Writes.** Terraform locks, reads, writes and unlocks. A lock starts from the document as it is then, since Terraform locks before it reads, and a lock held by another run is answered with `423 Locked`. Before a state write, optf reads the document again and refuses if its header changed since this run last read or wrote it: another write came in between. 1Password has no compare-and-swap, so a short window between the check and the write remains. A state identical to the stored one is not written again. When a write fails, Terraform saves the state to `errored.tfstate`, and `optf state push errored.tfstate` stores it. A lock left behind is cleared with `optf force-unlock <ID>`.
+**The lock.** A run, and an `optf sec set` or `del`, holds the document's lock on this machine while it uses the document: an advisory lock the operating system holds on a file in the user's cache directory (`optf/locks`), so another optf that wants the document is refused at once, with what holds it. The operating system releases the lock when optf exits, however it exits, so a lock is never left behind and nothing needs unlocking. Terraform takes no lock of its own, and the document is not written to lock it, so a run writes only when the state changes.
+
+**Writes.** Before a state write, optf reads the document again and refuses if its header changed since the run read it: another machine, which the lock does not hold off, wrote in between. 1Password has no compare-and-swap, so a short window between the check and the write remains. A state identical to the stored one is not written again. When a write fails, Terraform saves the state to `errored.tfstate`, and `optf state push errored.tfstate` stores it.
 
 **Ctrl-C.** On a terminal, Terraform runs in a pseudo-terminal of its own, so its colours and prompts work, and Ctrl-C reaches it as an interrupt through it. optf keeps serving until Terraform has stopped and stored its state.
 

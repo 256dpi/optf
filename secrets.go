@@ -44,6 +44,15 @@ func (a *App) secrets(inv Invocation) (int, error) {
 		return 1, err
 	}
 
+	// hold the document's lock while writing
+	if sub != "ls" {
+		lock, err := AcquireLock(a.lockDir(), cfg, "sec "+sub)
+		if err != nil {
+			return 1, err
+		}
+		defer lock.Release()
+	}
+
 	// open document
 	store, err := a.Open(ctx, cfg)
 	if err != nil {
@@ -135,9 +144,6 @@ func (a *App) secretsSet(ctx context.Context, cfg *Config, manager *Manager, exi
 
 	// set secret
 	err = manager.Update(ctx, true, func(doc *Document) (bool, error) {
-		if doc.Locked() {
-			return false, fmt.Errorf("a run holds the lock (%s); try again once it is done", doc.LockSummary())
-		}
 		if old, ok := doc.Header.Secrets[name]; ok && old == value {
 			return false, nil
 		}
@@ -198,9 +204,6 @@ func (a *App) secretsSetMissing(ctx context.Context, cfg *Config, manager *Manag
 
 	// set secrets
 	err := manager.Update(ctx, true, func(doc *Document) (bool, error) {
-		if doc.Locked() {
-			return false, fmt.Errorf("a run holds the lock (%s); try again once it is done", doc.LockSummary())
-		}
 		for name, value := range values {
 			doc.Header.Secrets[name] = value
 		}
@@ -233,9 +236,6 @@ func (a *App) secretsDelete(ctx context.Context, manager *Manager, exists bool, 
 
 	// delete secret
 	err := manager.Update(ctx, true, func(doc *Document) (bool, error) {
-		if doc.Locked() {
-			return false, fmt.Errorf("a run holds the lock (%s); try again once it is done", doc.LockSummary())
-		}
 		if _, ok := doc.Header.Secrets[name]; !ok {
 			return false, fmt.Errorf("no secret %s", name)
 		}

@@ -75,49 +75,31 @@ func TestServerFlow(t *testing.T) {
 	status, _ := ts.do("GET", "", nil)
 	assert.Equal(t, http.StatusNoContent, status)
 
-	// lock
-	lock := []byte(`{"ID":"l1","Operation":"OperationTypeApply","Who":"me@host","Version":"1.5.7","Created":"2026-12-09T00:00:00Z","Path":""}`)
-	status, _ = ts.do("LOCK", "/lock", lock)
-	assert.Equal(t, http.StatusOK, status)
-	assert.Equal(t, "l1", ts.store.document(t).LockID())
-
-	// a second lock is refused with the holder's info
-	status, body := ts.do("LOCK", "/lock", []byte(`{"ID":"l2"}`))
-	assert.Equal(t, http.StatusLocked, status)
-	assert.Contains(t, body, `"ID":"l1"`)
-
-	// a write without the lock's ID is refused
+	// a write is stored
 	status, _ = ts.do("POST", "", []byte(testState))
-	assert.Equal(t, http.StatusConflict, status)
-
-	// a write with it is stored
-	status, _ = ts.do("POST", "?ID=l1", []byte(testState))
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, testState, string(ts.store.document(t).State))
 	saves := ts.store.saves
 
 	// an identical write is skipped
-	status, _ = ts.do("POST", "?ID=l1", []byte(testState))
+	status, _ = ts.do("POST", "", []byte(testState))
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, saves, ts.store.saves)
 
 	// the state reads back byte for byte
-	status, body = ts.do("GET", "", nil)
+	status, body := ts.do("GET", "", nil)
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, testState, body)
 
-	// unlock with another ID is refused, with the right one it works
-	status, _ = ts.do("UNLOCK", "/lock", []byte(`{"ID":"l2"}`))
-	assert.Equal(t, http.StatusConflict, status)
-	status, _ = ts.do("UNLOCK", "/lock", lock)
-	assert.Equal(t, http.StatusOK, status)
-	assert.False(t, ts.store.document(t).Locked())
+	// no lock is served
+	status, _ = ts.do("LOCK", "", []byte(`{"ID":"l1"}`))
+	assert.Equal(t, http.StatusMethodNotAllowed, status)
 }
 
 func TestServerConflict(t *testing.T) {
 	ts := newTestServer(t)
 
-	// another process writes the document
+	// another machine writes the document
 	ts.store.write(t, func(doc *Document) {
 		doc.Header.Secrets["a"] = "b"
 	})
@@ -128,26 +110,6 @@ func TestServerConflict(t *testing.T) {
 	assert.Nil(t, ts.store.document(t).State)
 	assert.Equal(t, "b", ts.store.document(t).Header.Secrets["a"])
 	assert.Contains(t, strings.Join(ts.logs, "\n"), "the document changed in 1Password")
-
-	// a lock starts from the document as it is, and a write after it works
-	status, _ = ts.do("LOCK", "/lock", []byte(`{"ID":"l1"}`))
-	assert.Equal(t, http.StatusOK, status)
-	status, _ = ts.do("POST", "?ID=l1", []byte(testState))
-	assert.Equal(t, http.StatusOK, status)
-	assert.Equal(t, "b", ts.store.document(t).Header.Secrets["a"])
-	assert.Equal(t, testState, string(ts.store.document(t).State))
-}
-
-func TestServerForceUnlock(t *testing.T) {
-	ts := newTestServer(t)
-
-	status, _ := ts.do("LOCK", "/lock", []byte(`{"ID":"l1"}`))
-	assert.Equal(t, http.StatusOK, status)
-
-	// force-unlock sends no lock info
-	status, _ = ts.do("UNLOCK", "/lock", []byte{})
-	assert.Equal(t, http.StatusOK, status)
-	assert.False(t, ts.store.document(t).Locked())
 }
 
 func TestServerChecks(t *testing.T) {

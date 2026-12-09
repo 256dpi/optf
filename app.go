@@ -35,6 +35,10 @@ type App struct {
 	// Open opens the workspace's document.
 	Open func(ctx context.Context, cfg *Config) (Store, error)
 
+	// LockDir is the directory of the lock files, by default in the user's
+	// cache directory.
+	LockDir string
+
 	raw atomic.Bool
 }
 
@@ -121,6 +125,13 @@ func (a *App) run(inv Invocation) (int, error) {
 		return 1, err
 	}
 
+	// hold the document's lock for the whole run, before reading it
+	lock, err := AcquireLock(a.lockDir(), cfg, inv.Command)
+	if err != nil {
+		return 1, err
+	}
+	defer lock.Release()
+
 	// open document
 	store, err := a.Open(ctx, cfg)
 	if err != nil {
@@ -172,6 +183,13 @@ func (a *App) run(inv Invocation) (int, error) {
 	}
 
 	return code, err
+}
+
+func (a *App) lockDir() string {
+	if a.LockDir != "" {
+		return a.LockDir
+	}
+	return defaultLockDir()
 }
 
 func (a *App) logf(format string, args ...any) {
