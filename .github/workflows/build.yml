@@ -1,0 +1,32 @@
+name: Build
+
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Stack
+        uses: sternenbauer/actions/setup-stack@main
+        with:
+          node-enabled: "false"
+          go-version: "1.26"
+
+      # the tests run optf against a real Terraform, the version Galaxy is
+      # pinned to; the wrapper would get between optf and its output
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.5.7"
+          terraform_wrapper: false
+
+      - name: Test
+        run: go test -race ./...
+
+      - name: Build
+        run: go build -o optf .
