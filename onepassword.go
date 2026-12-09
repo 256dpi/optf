@@ -10,17 +10,21 @@ import (
 )
 
 // openOnePassword opens the workspace's document in 1Password. It signs in
-// through the desktop app (OP_ACCOUNT), which asks for Touch ID, or with a
-// service account (OP_SERVICE_ACCOUNT_TOKEN).
+// with a service account if OP_SERVICE_ACCOUNT_TOKEN holds a token, a
+// credential that stays out of the configuration. Otherwise it signs in
+// through the desktop app, which asks for Touch ID, to the account the
+// address names, or else OP_ACCOUNT, as the op CLI reads it.
 func openOnePassword(ctx context.Context, cfg *Config) (Store, error) {
 	// choose authentication
 	var auth onepassword.ClientOption
 	if token := os.Getenv("OP_SERVICE_ACCOUNT_TOKEN"); token != "" {
 		auth = onepassword.WithServiceAccountToken(token)
+	} else if cfg.Account != "" {
+		auth = onepassword.WithDesktopAppIntegration(cfg.Account)
 	} else if account := os.Getenv("OP_ACCOUNT"); account != "" {
 		auth = onepassword.WithDesktopAppIntegration(account)
 	} else {
-		return nil, errors.New("set OP_ACCOUNT to the 1Password account, as named at the top of the app's sidebar, or OP_SERVICE_ACCOUNT_TOKEN")
+		return nil, errors.New("name the 1Password account in the address (?account=<account>, as named at the top of the app's sidebar) or set OP_SERVICE_ACCOUNT_TOKEN")
 	}
 
 	// create client

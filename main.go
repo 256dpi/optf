@@ -11,11 +11,12 @@
 //	optf sec set [name]     set a secret, or each one still missing
 //	optf sec del <name>     delete a secret
 //
-// The workspace names its document in its backend block:
+// The workspace names its document, the 1Password account and the engine in
+// its backend block:
 //
 //	terraform {
 //	  backend "http" {
-//	    address = "http://127.0.0.1:7341/<vault>/<item>"
+//	    address = "http://127.0.0.1:7341/<vault>/<item>?account=<account>&engine=terraform"
 //	  }
 //	}
 package main

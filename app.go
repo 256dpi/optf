@@ -35,9 +35,6 @@ type App struct {
 	// Open opens the workspace's document.
 	Open func(ctx context.Context, cfg *Config) (Store, error)
 
-	// Engine is the binary to run, by default OPTF_ENGINE or terraform.
-	Engine string
-
 	raw atomic.Bool
 }
 
@@ -92,9 +89,14 @@ func (a *App) Main(args []string) (int, error) {
 		return a.secrets(inv)
 	}
 
-	// run commands that need nothing as they are
+	// run commands that need nothing as they are, with the engine the
+	// address names if the configuration can be read
 	if inv.Global || passthrough[inv.Command] {
-		return a.runPlain(a.engine(), args)
+		engine := "terraform"
+		if cfg, err := LoadConfig(inv.Dir); err == nil {
+			engine = cfg.Engine
+		}
+		return a.runPlain(engine, args)
 	}
 
 	return a.run(inv)
@@ -160,7 +162,7 @@ func (a *App) run(inv Invocation) (int, error) {
 
 	// run engine
 	started := time.Now()
-	code, err := a.runEngine(a.engine(), inv.Args, environment(os.Environ(), server.Env(), doc.Header.Secrets), values(doc.Header.Secrets))
+	code, err := a.runEngine(cfg.Engine, inv.Args, environment(os.Environ(), server.Env(), doc.Header.Secrets), values(doc.Header.Secrets))
 	server.Close()
 
 	// point at a state Terraform could not store
@@ -170,16 +172,6 @@ func (a *App) run(inv Invocation) (int, error) {
 	}
 
 	return code, err
-}
-
-func (a *App) engine() string {
-	if a.Engine != "" {
-		return a.Engine
-	}
-	if engine := os.Getenv("OPTF_ENGINE"); engine != "" {
-		return engine
-	}
-	return "terraform"
 }
 
 func (a *App) logf(format string, args ...any) {

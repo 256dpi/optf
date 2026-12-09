@@ -22,7 +22,7 @@ func TestLoadConfig(t *testing.T) {
 		"main.tf": `
 terraform {
   backend "http" {
-    address = "http://127.0.0.1:7341/Sternen%20bauer/galaxy"
+    address = "http://127.0.0.1:7341/Sternen%20bauer/galaxy?account=sternenbauer&engine=tofu"
   }
 }
 
@@ -55,6 +55,8 @@ variable "b" {
 	assert.Equal(t, "/Sternen%20bauer/galaxy", cfg.Path)
 	assert.Equal(t, "Sternen bauer", cfg.Vault)
 	assert.Equal(t, "galaxy", cfg.Item)
+	assert.Equal(t, "sternenbauer", cfg.Account)
+	assert.Equal(t, "tofu", cfg.Engine)
 	assert.Equal(t, map[string]*Variable{
 		"a": {Sensitive: true},
 		"b": {Sensitive: true},
@@ -102,6 +104,22 @@ func TestLoadConfigErrors(t *testing.T) {
 }`,
 			err: "is not of the form",
 		},
+		"unknown parameter": {
+			config: `terraform {
+  backend "http" {
+    address = "http://127.0.0.1:7341/a/b?acount=x"
+  }
+}`,
+			err: `unknown parameter "acount"`,
+		},
+		"repeated parameter": {
+			config: `terraform {
+  backend "http" {
+    address = "http://127.0.0.1:7341/a/b?engine=a&engine=b"
+  }
+}`,
+			err: "must give engine once",
+		},
 		"bad path": {
 			config: `terraform {
   backend "http" {
@@ -117,6 +135,19 @@ func TestLoadConfigErrors(t *testing.T) {
 			assert.ErrorContains(t, err, item.err)
 		})
 	}
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	dir := writeFiles(t, map[string]string{"main.tf": `terraform {
+  backend "http" {
+    address = "http://127.0.0.1:7341/a/b/"
+  }
+}`})
+	cfg, err := LoadConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "http://127.0.0.1:7341/a/b", cfg.Address)
+	assert.Equal(t, "", cfg.Account)
+	assert.Equal(t, "terraform", cfg.Engine)
 }
 
 func TestParseArgs(t *testing.T) {

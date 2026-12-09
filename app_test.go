@@ -35,7 +35,7 @@ func newTestApp(t *testing.T, sensitive bool) *testApp {
 		"main.tf": fmt.Sprintf(`
 terraform {
   backend "http" {
-    address = "http://127.0.0.1:%d/Test/test"
+    address = "http://127.0.0.1:%d/Test/test?account=test&engine=terraform"
   }
 }
 

@@ -6,19 +6,24 @@
 
 ## Setup
 
-Install it with `go install github.com/sternenbauer/optf@latest`. In the 1Password app, turn on the integration with the SDKs in the Developer settings, and set `OP_ACCOUNT` to the account as named at the top of the app's sidebar (or its UUID). optf then asks for Touch ID once per run. Without the app, a service account works too: `OP_SERVICE_ACCOUNT_TOKEN`.
+Install it with `go install github.com/sternenbauer/optf@latest`, and in the 1Password app turn on the integration with the SDKs in the Developer settings. optf then asks for Touch ID once per run.
 
-The workspace names its document in its backend block, in place of a `cloud` block or another backend:
+The workspace configures optf in its backend block, in place of a `cloud` block or another backend:
 
 ```hcl
 terraform {
   backend "http" {
-    address = "http://127.0.0.1:7341/<vault>/<item>"
+    address = "http://127.0.0.1:7341/<vault>/<item>?account=<account>"
   }
 }
 ```
 
-The path names the 1Password vault and item, and the port is the workspace's own, so two workspaces can run at once. A plain `terraform plan` fails here with "connection refused", rather than running against an empty local state.
+The path names the 1Password vault and item, and the port is the workspace's own, so two workspaces can run at once. The query takes two parameters:
+
+- `account`: the 1Password account, as named at the top of the app's sidebar, or its UUID. Without it, optf reads `OP_ACCOUNT`, as the `op` CLI does.
+- `engine`: the binary to run, `terraform` by default; `engine=tofu` runs OpenTofu.
+
+A service account signs in in place of the app when `OP_SERVICE_ACCOUNT_TOKEN` holds its token, which as a credential stays out of the configuration. A plain `terraform plan` fails with "connection refused", rather than running against an empty local state. Changing the address, its query included, changes the backend's configuration, so Terraform asks for `optf init -reconfigure`.
 
 `optf init` creates the document if it does not exist; every other command refuses to run without it, so a mistyped address does not start from an empty state.
 
@@ -33,7 +38,7 @@ optf sec set                     prompt for each declared variable that has no s
 optf sec del <name>              delete a secret
 ```
 
-A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one trailing newline: `optf sec set gh_app_pem_file < key.pem`. `fmt`, `get`, `validate`, `version`, `login`, `logout`, `help` and the global `-help` and `-version` run as they are, without opening 1Password. `OPTF_ENGINE` runs another binary in place of `terraform`, such as `tofu`.
+A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one trailing newline: `optf sec set gh_app_pem_file < key.pem`. `fmt`, `get`, `validate`, `version`, `login`, `logout`, `help` and the global `-help` and `-version` run as they are, without opening 1Password.
 
 ## How it works
 
