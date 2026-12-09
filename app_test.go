@@ -210,3 +210,71 @@ func TestAppLocked(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, code)
 }
+
+func TestAppSetJSON(t *testing.T) {
+	ta := newTestApp(t, true)
+
+	code, err := ta.run("", "init", "-input=false")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	// bad input fails before 1Password is opened, without echoing a value
+	for input, message := range map[string]string{
+		`{"secret": "` + testSecret:          "stdin is not valid JSON, at byte",
+		`{"secret": 42}`:                     "the value of secret is not a string",
+		`["` + testSecret + `"]`:             "stdin is not a JSON object of names and string values",
+		`{}`:                                 "stdin holds no secrets; nothing set",
+		`null`:                               "stdin holds no secrets; nothing set",
+		`{"bad name": "` + testSecret + `"}`: `"bad name" is not a variable name`,
+		`{"secret": "` + testSecret + `", "x": ""}`: "the value of x is empty; nothing set",
+	} {
+		saves := ta.store.saves
+		code, err = ta.run(input, "sec", "set", "-json")
+		assert.Equal(t, 1, code, input)
+		assert.ErrorContains(t, err, message, input)
+		assert.NotContains(t, err.Error(), testSecret)
+		assert.Equal(t, saves, ta.store.saves, input)
+	}
+
+	// a terminal or no input is refused
+	code, err = ta.run("", "sec", "set", "-json")
+	assert.Equal(t, 1, code)
+	assert.ErrorContains(t, err, "which needs a pipe")
+
+	// a batch is set in one write, a value with newlines included
+	saves := ta.store.saves
+	code, err = ta.run(`{"secret": "`+testSecret+`", "other": "line 1\nline 2\n"}`, "sec", "set", "-json")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Equal(t, saves+1, ta.store.saves)
+	assert.Equal(t, map[string]string{
+		"secret": testSecret,
+		"other":  "line 1\nline 2\n",
+	}, ta.store.document(t).Header.Secrets)
+	assert.Contains(t, ta.stderr.String(), "set 2 secrets: other, secret")
+	assert.Contains(t, ta.stderr.String(), "no variable other is declared")
+	assert.NotContains(t, ta.stdout.String()+ta.stderr.String(), testSecret)
+
+	// the same batch writes nothing, with either spelling of the flag
+	saves = ta.store.saves
+	code, err = ta.run(`{"secret": "`+testSecret+`", "other": "line 1\nline 2\n"}`, "sec", "set", "--json")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Equal(t, saves, ta.store.saves)
+	assert.Contains(t, ta.stderr.String(), "all 2 secrets already hold their values; nothing set")
+
+	// a partly changed batch writes only the change
+	code, err = ta.run(`{"secret": "`+testSecret+`", "other": "new"}`, "sec", "set", "-json")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Equal(t, saves+1, ta.store.saves)
+	assert.Equal(t, "new", ta.store.document(t).Header.Secrets["other"])
+	assert.Contains(t, ta.stderr.String(), "set 1 secrets: other")
+	assert.Contains(t, ta.stderr.String(), "1 already held their values")
+
+	// the batch reaches Terraform
+	code, err = ta.run("", "apply", "-input=false", "-auto-approve")
+	require.NoError(t, err)
+	require.Equal(t, 0, code, ta.stdout.String()+ta.stderr.String())
+	assert.Contains(t, ta.stdout.String(), `leak = "`+concealed+`"`)
+}

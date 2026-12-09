@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,7 @@ import (
 // secretName matches a Terraform variable name.
 var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
-const secretsUsage = "usage: optf sec ls | optf sec set [name] | optf sec del <name>"
+const secretsUsage = "usage: optf sec ls | optf sec set [name] | optf sec set -json | optf sec del <name>"
 
 func (a *App) secrets(inv Invocation) (int, error) {
 	// check arguments
@@ -31,8 +32,19 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	default:
 		return 2, errors.New(secretsUsage)
 	}
-	if len(args) == 1 && !secretName.MatchString(args[0]) {
+	batch := sub == "set" && len(args) == 1 && (args[0] == "-json" || args[0] == "--json")
+	if len(args) == 1 && !batch && !secretName.MatchString(args[0]) {
 		return 2, fmt.Errorf("%q is not a variable name", args[0])
+	}
+
+	// read a batch before opening 1Password, so bad input asks for nothing
+	var values map[string]string
+	if batch {
+		var err error
+		values, err = a.readSecretsJSON()
+		if err != nil {
+			return 1, err
+		}
 	}
 
 	// prepare context
@@ -68,6 +80,8 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	switch {
 	case sub == "ls":
 		err = a.secretsList(cfg, doc, exists)
+	case batch:
+		err = a.secretsSetBatch(ctx, cfg, manager, exists, values)
 	case sub == "set" && len(args) == 1:
 		err = a.secretsSet(ctx, cfg, manager, exists, args[0])
 	case sub == "set":
@@ -227,6 +241,51 @@ func (a *App) secretsSetMissing(ctx context.Context, cfg *Config, manager *Manag
 	return nil
 }
 
+// secretsSetBatch sets the secrets of a batch in one write, leaving out those
+// that already hold their value.
+func (a *App) secretsSetBatch(ctx context.Context, cfg *Config, manager *Manager, exists bool, values map[string]string) error {
+	// set secrets
+	var changed []string
+	err := manager.Update(ctx, true, func(doc *Document) (bool, error) {
+		changed = changed[:0]
+		for name, value := range values {
+			if old, ok := doc.Header.Secrets[name]; ok && old == value {
+				continue
+			}
+			doc.Header.Secrets[name] = value
+			changed = append(changed, name)
+		}
+		return len(changed) > 0, nil
+	})
+	if err != nil {
+		return err
+	}
+
+	// report
+	if !exists && len(changed) > 0 {
+		a.logf("created the document %s in 1Password", cfg.Name())
+	}
+	sort.Strings(changed)
+	if len(changed) == 0 {
+		a.logf("all %d secrets already hold their values; nothing set", len(values))
+	} else {
+		a.logf("set %d secrets: %s", len(changed), strings.Join(changed, ", "))
+	}
+	if unchanged := len(values) - len(changed); unchanged > 0 && len(changed) > 0 {
+		a.logf("%d already held their values", unchanged)
+	}
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		a.warnVariable(cfg, name)
+	}
+
+	return nil
+}
+
 // secretsDelete deletes a secret.
 func (a *App) secretsDelete(ctx context.Context, manager *Manager, exists bool, name string) error {
 	// check document
@@ -277,6 +336,57 @@ func (a *App) readSecret(name string) (string, error) {
 	}
 
 	return string(data), nil
+}
+
+// readSecretsJSON reads a JSON object of names and values from stdin. Its
+// errors name a position or a name, never a value.
+func (a *App) readSecretsJSON() (map[string]string, error) {
+	// check input
+	if a.Stdin == nil || term.IsTerminal(int(a.Stdin.Fd())) {
+		return nil, errors.New("optf sec set -json reads a JSON object of names and values from stdin, which needs a pipe")
+	}
+
+	// read input
+	data, err := io.ReadAll(a.Stdin)
+	if err != nil {
+		return nil, err
+	}
+
+	// decode object
+	var raw map[string]json.RawMessage
+	err = json.Unmarshal(data, &raw)
+	var syntaxErr *json.SyntaxError
+	switch {
+	case errors.As(err, &syntaxErr):
+		return nil, fmt.Errorf("stdin is not valid JSON, at byte %d", syntaxErr.Offset)
+	case err != nil:
+		return nil, errors.New("stdin is not a JSON object of names and string values")
+	case len(raw) == 0:
+		return nil, errors.New("stdin holds no secrets; nothing set")
+	}
+
+	// decode and check names and values
+	names := make([]string, 0, len(raw))
+	for name := range raw {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	values := make(map[string]string, len(raw))
+	for _, name := range names {
+		if !secretName.MatchString(name) {
+			return nil, fmt.Errorf("%q is not a variable name", name)
+		}
+		var value string
+		if json.Unmarshal(raw[name], &value) != nil {
+			return nil, fmt.Errorf("the value of %s is not a string", name)
+		}
+		if value == "" {
+			return nil, fmt.Errorf("the value of %s is empty; nothing set", name)
+		}
+		values[name] = value
+	}
+
+	return values, nil
 }
 
 func (a *App) warnVariable(cfg *Config, name string) {
