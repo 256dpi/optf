@@ -36,10 +36,10 @@ optf sec ls                      list the secrets and the variables missing one,
 optf sec set <name>              set a secret, from a hidden prompt or from stdin
 optf sec set                     prompt for each declared variable that has no secret yet
 optf sec set -json               set the secrets of a JSON object read from stdin, in one write
-optf sec del <name>              delete a secret
+optf sec del <name>...           delete secrets, all or none, in one write
 ```
 
-A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one trailing newline: `optf sec set gh_app_pem_file < key.pem`. `optf sec set -json` takes many at once from a JSON object of names and string values, kept exactly as given, and writes the document once, so 1Password asks once; it checks the whole object before it opens 1Password, and its errors name a position or a name, never a value. Pipe it straight from where the values are, such as `jq`, so they never touch the disk. `fmt`, `get`, `validate`, `version`, `login`, `logout`, `help` and the global `-help` and `-version` run as they are, without opening 1Password.
+A secret `name` reaches Terraform as `TF_VAR_name`. A value piped in loses one trailing newline: `optf sec set gh_app_pem_file < key.pem`. `optf sec set -json` takes many at once from a JSON object of names and string values, kept exactly as given, and writes the document once, so 1Password asks once; it checks the whole object before it opens 1Password, and its errors name a position or a name, never a value. Pipe it straight from where the values are, such as `jq`, so they never touch the disk. `optf sec del` takes any number of names and deletes them in one write; if one is not in the document, it deletes none and names every missing one. `fmt`, `get`, `validate`, `version`, `login`, `logout`, `help` and the global `-help` and `-version` run as they are, without opening 1Password.
 
 ## How it works
 

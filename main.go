@@ -10,7 +10,7 @@
 //	optf sec ls             list the secrets, never their values
 //	optf sec set [name]     set a secret, or each one still missing
 //	optf sec set -json      set the secrets of a JSON object read from stdin
-//	optf sec del <name>     delete a secret
+//	optf sec del <name>...  delete secrets, all or none, in one write
 //
 // The workspace names its document, the 1Password account and the engine in
 // its backend block:

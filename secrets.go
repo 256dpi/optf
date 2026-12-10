@@ -17,7 +17,7 @@ import (
 // secretName matches a Terraform variable name.
 var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
-const secretsUsage = "usage: optf sec ls | optf sec set [name] | optf sec set -json | optf sec del <name>"
+const secretsUsage = "usage: optf sec ls | optf sec set [name] | optf sec set -json | optf sec del <name>..."
 
 func (a *App) secrets(inv Invocation) (int, error) {
 	// check arguments
@@ -28,13 +28,22 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	switch {
 	case sub == "ls" && len(args) == 0:
 	case sub == "set" && len(args) <= 1:
-	case sub == "del" && len(args) == 1:
+	case sub == "del" && len(args) >= 1:
 	default:
 		return 2, errors.New(secretsUsage)
 	}
 	batch := sub == "set" && len(args) == 1 && (args[0] == "-json" || args[0] == "--json")
-	if len(args) == 1 && !batch && !secretName.MatchString(args[0]) {
-		return 2, fmt.Errorf("%q is not a variable name", args[0])
+	if !batch {
+		seen := map[string]bool{}
+		for _, name := range args {
+			if !secretName.MatchString(name) {
+				return 2, fmt.Errorf("%q is not a variable name", name)
+			}
+			if seen[name] {
+				return 2, fmt.Errorf("%s is named twice", name)
+			}
+			seen[name] = true
+		}
 	}
 
 	// read a batch before opening 1Password, so bad input asks for nothing
@@ -87,7 +96,7 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	case sub == "set":
 		err = a.secretsSetMissing(ctx, cfg, manager, doc, exists)
 	case sub == "del":
-		err = a.secretsDelete(ctx, manager, exists, args[0])
+		err = a.secretsDelete(ctx, cfg, manager, exists, args)
 	}
 	if err != nil {
 		return 1, err
@@ -286,26 +295,42 @@ func (a *App) secretsSetBatch(ctx context.Context, cfg *Config, manager *Manager
 	return nil
 }
 
-// secretsDelete deletes a secret.
-func (a *App) secretsDelete(ctx context.Context, manager *Manager, exists bool, name string) error {
+// secretsDelete deletes the named secrets in one write. If any of them is not
+// in the document, it deletes none, so a mistyped name does not leave a batch
+// half done.
+func (a *App) secretsDelete(ctx context.Context, cfg *Config, manager *Manager, exists bool, names []string) error {
 	// check document
 	if !exists {
-		return fmt.Errorf("no secret %s", name)
+		return fmt.Errorf("no secret %s; nothing deleted", strings.Join(names, ", "))
 	}
 
-	// delete secret
+	// delete secrets
 	err := manager.Update(ctx, true, func(doc *Document) (bool, error) {
-		if _, ok := doc.Header.Secrets[name]; !ok {
-			return false, fmt.Errorf("no secret %s", name)
+		var missing []string
+		for _, name := range names {
+			if _, ok := doc.Header.Secrets[name]; !ok {
+				missing = append(missing, name)
+			}
 		}
-		delete(doc.Header.Secrets, name)
+		if len(missing) > 0 {
+			return false, fmt.Errorf("no secret %s; nothing deleted", strings.Join(missing, ", "))
+		}
+		for _, name := range names {
+			delete(doc.Header.Secrets, name)
+		}
 		return true, nil
 	})
 	if err != nil {
 		return err
 	}
 
-	a.logf("deleted %s", name)
+	// report
+	a.logf("deleted %s", strings.Join(names, ", "))
+	for _, name := range names {
+		if v := cfg.Variables[name]; v != nil && !v.Default {
+			a.logf("note: %s is still declared without a default, so Terraform will ask for it", name)
+		}
+	}
 
 	return nil
 }

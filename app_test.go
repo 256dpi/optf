@@ -278,3 +278,61 @@ func TestAppSetJSON(t *testing.T) {
 	require.Equal(t, 0, code, ta.stdout.String()+ta.stderr.String())
 	assert.Contains(t, ta.stdout.String(), `leak = "`+concealed+`"`)
 }
+
+func TestAppDeleteMany(t *testing.T) {
+	ta := newTestApp(t, true)
+
+	code, err := ta.run("", "init", "-input=false")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	code, err = ta.run(`{"secret": "`+testSecret+`", "a": "value a", "b": "value b", "c": "value c"}`, "sec", "set", "-json")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	// bad and repeated names fail before 1Password is opened
+	for args, message := range map[string]string{
+		"a bad-name!": `"bad-name!" is not a variable name`,
+		"a b a":       "a is named twice",
+	} {
+		saves := ta.store.saves
+		code, err = ta.run("", append([]string{"sec", "del"}, strings.Fields(args)...)...)
+		assert.Equal(t, 2, code, args)
+		assert.ErrorContains(t, err, message, args)
+		assert.Equal(t, saves, ta.store.saves, args)
+	}
+
+	// no name is a usage error
+	code, err = ta.run("", "sec", "del")
+	assert.Equal(t, 2, code)
+	assert.ErrorContains(t, err, "optf sec del <name>...")
+
+	// a missing name deletes nothing, and the error names every missing one
+	saves := ta.store.saves
+	code, err = ta.run("", "sec", "del", "a", "x", "b", "y")
+	assert.Equal(t, 1, code)
+	assert.ErrorContains(t, err, "no secret x, y; nothing deleted")
+	assert.Equal(t, saves, ta.store.saves)
+	assert.Len(t, ta.store.document(t).Header.Secrets, 4)
+
+	// several names are deleted in one write
+	code, err = ta.run("", "sec", "del", "a", "b")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Equal(t, saves+1, ta.store.saves)
+	assert.Equal(t, map[string]string{
+		"secret": testSecret,
+		"c":      "value c",
+	}, ta.store.document(t).Header.Secrets)
+	assert.Contains(t, ta.stderr.String(), "deleted a, b")
+	assert.NotContains(t, ta.stderr.String(), "still declared")
+
+	// deleting a declared variable's secret says Terraform will ask for it
+	code, err = ta.run("", "sec", "del", "secret", "c")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Empty(t, ta.store.document(t).Header.Secrets)
+	assert.Contains(t, ta.stderr.String(), "deleted secret, c")
+	assert.Contains(t, ta.stderr.String(), "note: secret is still declared without a default")
+	assert.NotContains(t, ta.stdout.String()+ta.stderr.String(), testSecret)
+}
