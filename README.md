@@ -6,6 +6,8 @@ optf is a drop-in for the `terraform` binary. You run `optf plan`, `optf apply` 
 
 ## Install
 
+optf runs on macOS and Linux:
+
 ```sh
 go install github.com/256dpi/optf@latest
 ```
@@ -31,7 +33,7 @@ terraform {
 
 Then run `optf init`, which creates the document. Every other command refuses to run without it, so a typo in the address never starts you off with an empty state. If you change the address later, run `optf init -reconfigure`.
 
-To sign in with a service account instead of the app, set `OP_SERVICE_ACCOUNT_TOKEN`.
+To sign in with a service account instead of the app, set `OP_SERVICE_ACCOUNT_TOKEN`. optf keeps the token to itself, so Terraform and its providers never see it.
 
 ## Usage
 
@@ -67,6 +69,7 @@ optf is made for one person working on a workspace, not (yet) for teams.
 - `plan -out` is refused, because Terraform writes the variables into the plan file in plain text.
 - Commands that print the state (`state pull`, `show -json`, `output -raw`, `console`) can still show secrets that Terraform generated itself.
 - A plain `terraform plan` fails with "connection refused" instead of quietly running against an empty state.
+- 1Password keeps the item's earlier versions, so a deleted or replaced secret stays in its history.
 
 ## How it works
 
@@ -84,7 +87,7 @@ The document is one line of JSON with the secrets and a checksum of the state, f
 
 1Password keeps the item's earlier versions, so an older state can be restored from the app. Without optf, `tail -n +2` on the downloaded document gives you the plain state file.
 
-- **Writes.** optf writes only when the state changed. If a write fails, Terraform saves the state to `errored.tfstate`, and `optf state push errored.tfstate` stores it.
+- **Writes.** optf writes only when the state changed. If a write fails, Terraform saves the state to `errored.tfstate`, in plain text. Store it with `optf state push errored.tfstate`, then delete the file.
 - **Ctrl-C.** In a terminal, colours, prompts and Ctrl-C work as usual. optf keeps serving until Terraform has stopped and saved its state.
 
 ## Development

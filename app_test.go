@@ -336,3 +336,21 @@ func TestAppDeleteMany(t *testing.T) {
 	assert.Contains(t, ta.stderr.String(), "note: secret is still declared without a default")
 	assert.NotContains(t, ta.stdout.String()+ta.stderr.String(), testSecret)
 }
+
+func TestEnvironment(t *testing.T) {
+	env := environment([]string{
+		"PATH=/bin",
+		"TF_HTTP_PASSWORD=old",
+		"TF_VAR_a=old",
+		"TF_VAR_b=kept",
+		"OP_SERVICE_ACCOUNT_TOKEN=ops_token",
+		"OP_ACCOUNT=me",
+	}, []string{"TF_HTTP_PASSWORD=new"}, map[string]string{"a": "1"})
+	assert.Equal(t, []string{
+		"PATH=/bin",
+		"TF_VAR_b=kept",
+		"OP_ACCOUNT=me",
+		"TF_HTTP_PASSWORD=new",
+		"TF_VAR_a=1",
+	}, env)
+}

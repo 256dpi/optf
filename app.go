@@ -179,7 +179,7 @@ func (a *App) run(inv Invocation) (int, error) {
 	// point at a state Terraform could not store
 	info, statErr := os.Stat(filepath.Join(inv.Dir, "errored.tfstate"))
 	if statErr == nil && info.ModTime().After(started) {
-		a.logf("Terraform could not store its state and saved it to errored.tfstate; store it with: optf state push errored.tfstate")
+		a.logf("Terraform could not store its state and saved it to errored.tfstate, in plain text; store it with optf state push errored.tfstate, then delete the file")
 	}
 
 	return code, err
@@ -202,13 +202,14 @@ func (a *App) logf(format string, args ...any) {
 }
 
 // environment returns the engine's environment: optf's own, without the
-// backend settings and variables it sets, then those.
+// backend settings and variables it sets and without the service account token
+// it signs in with, which would reach every provider, then those.
 func environment(base, backend []string, secrets map[string]string) []string {
 	// copy environment
 	env := make([]string, 0, len(base)+len(backend)+len(secrets))
 	for _, kv := range base {
 		key, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(key, "TF_HTTP_") {
+		if strings.HasPrefix(key, "TF_HTTP_") || key == "OP_SERVICE_ACCOUNT_TOKEN" {
 			continue
 		}
 		if name, ok := strings.CutPrefix(key, "TF_VAR_"); ok {

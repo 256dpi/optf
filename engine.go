@@ -148,6 +148,7 @@ func (a *App) runTerminal(cmd *exec.Cmd, secrets []string) (int, error) {
 func (a *App) runPlain(engine string, args []string) (int, error) {
 	// prepare command
 	cmd := exec.Command(engine, args...)
+	cmd.Env = environment(os.Environ(), nil, nil)
 	if a.Stdin != nil {
 		cmd.Stdin = a.Stdin
 	}
