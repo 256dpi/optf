@@ -19,10 +19,15 @@ var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
 const secretsUsage = "usage: optf sec ls | optf sec set [name] | optf sec set -json | optf sec del <name>..."
 
+// errSecretsUsage is returned for an optf sec command line it does not know.
+//
+//lint:ignore ST1005 the usage ends with the ellipsis of <name>...
+var errSecretsUsage = errors.New(secretsUsage)
+
 func (a *App) secrets(inv Invocation) (int, error) {
 	// check arguments
 	if len(inv.Rest) == 0 {
-		return 2, errors.New(secretsUsage)
+		return 2, errSecretsUsage
 	}
 	sub, args := inv.Rest[0], inv.Rest[1:]
 	switch {
@@ -30,7 +35,7 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	case sub == "set" && len(args) <= 1:
 	case sub == "del" && len(args) >= 1:
 	default:
-		return 2, errors.New(secretsUsage)
+		return 2, errSecretsUsage
 	}
 	batch := sub == "set" && len(args) == 1 && (args[0] == "-json" || args[0] == "--json")
 	if !batch {
