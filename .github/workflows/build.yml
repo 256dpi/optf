@@ -11,14 +11,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Stack
-        uses: sternenbauer/actions/setup-stack@main
+      - name: Setup Go
+        uses: actions/setup-go@v7
         with:
-          node-enabled: "false"
-          go-version: "1.26"
+          go-version-file: go.mod
 
-      # the tests run optf against a real Terraform, the version Galaxy is
-      # pinned to; the wrapper would get between optf and its output
+      # the tests run optf against a real Terraform; the wrapper would get
+      # between optf and its output
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:

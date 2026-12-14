@@ -1,4 +1,4 @@
-module github.com/sternenbauer/optf
+module github.com/256dpi/optf
 
 go 1.26.3
 

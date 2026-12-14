@@ -2,11 +2,11 @@
 
 **A drop-in for the terraform binary that keeps a workspace's state and secret variables in one 1Password document.**
 
-`optf plan`, `optf apply` and every other Terraform command run Terraform with their arguments unchanged. The state is served from 1Password through Terraform's built-in `http` backend, and the secrets are passed in as variables. `optf sec` manages the secrets and never prints a value. The design, the requirements behind it and the alternatives weighed are on the optf Design page in the stack space (`emspace://stack/pages/design/optf`).
+`optf plan`, `optf apply` and every other Terraform command run Terraform with their arguments unchanged. The state is served from 1Password through Terraform's built-in `http` backend, and the secrets are passed in as variables. `optf sec` manages the secrets and never prints a value.
 
 ## Setup
 
-Install it with `go install github.com/sternenbauer/optf@latest`, and in the 1Password app turn on the integration with the SDKs in the Developer settings. optf then asks for Touch ID once per run.
+Install it with `go install github.com/256dpi/optf@latest`, and in the 1Password app turn on the integration with the SDKs in the Developer settings. optf then asks for Touch ID once per run.
 
 The workspace configures optf in its backend block, in place of a `cloud` block or another backend:
 
@@ -73,3 +73,7 @@ The header records the state's size and MD5, which catch a truncated or damaged 
 ## Development
 
 `make check` formats, vets, tests and lints. The tests run optf against the `terraform` on the `PATH`, with the document in memory or in a file in place of 1Password, including an apply interrupted with Ctrl-C through pipes and through a terminal.
+
+## License
+
+optf is released under the MIT License, see [LICENSE.md](LICENSE.md).

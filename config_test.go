@@ -22,7 +22,7 @@ func TestLoadConfig(t *testing.T) {
 		"main.tf": `
 terraform {
   backend "http" {
-    address = "http://127.0.0.1:7341/Sternen%20bauer/galaxy?account=sternenbauer&engine=tofu"
+    address = "http://127.0.0.1:7341/Infra%20Team/prod?account=example&engine=tofu"
   }
 }
 
@@ -50,12 +50,12 @@ variable "b" {
 
 	cfg, err := LoadConfig(dir)
 	require.NoError(t, err)
-	assert.Equal(t, "http://127.0.0.1:7341/Sternen%20bauer/galaxy", cfg.Address)
+	assert.Equal(t, "http://127.0.0.1:7341/Infra%20Team/prod", cfg.Address)
 	assert.Equal(t, 7341, cfg.Port)
-	assert.Equal(t, "/Sternen%20bauer/galaxy", cfg.Path)
-	assert.Equal(t, "Sternen bauer", cfg.Vault)
-	assert.Equal(t, "galaxy", cfg.Item)
-	assert.Equal(t, "sternenbauer", cfg.Account)
+	assert.Equal(t, "/Infra%20Team/prod", cfg.Path)
+	assert.Equal(t, "Infra Team", cfg.Vault)
+	assert.Equal(t, "prod", cfg.Item)
+	assert.Equal(t, "example", cfg.Account)
 	assert.Equal(t, "tofu", cfg.Engine)
 	assert.Equal(t, map[string]*Variable{
 		"a": {Sensitive: true},

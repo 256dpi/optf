@@ -5,7 +5,7 @@ terraform {
   backend "http" {
     # put in a vault of yours and your account, as named at the top of the
     # 1Password app's sidebar; optf init creates the item optf-example there
-    address = "http://127.0.0.1:7340/OPTF/optf-example?account=sternenbauer"
+    address = "http://127.0.0.1:7340/OPTF/optf-example?account=my-account"
   }
 }
 

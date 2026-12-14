@@ -17,13 +17,13 @@ import (
 // Config is what optf reads from a workspace's root module.
 type Config struct {
 	// Address is the backend address without its query, e.g.
-	// "http://127.0.0.1:7341/Galaxy/galaxy".
+	// "http://127.0.0.1:7341/Infra/prod".
 	Address string
 
 	// Port is the address's port, which optf serves the state on.
 	Port int
 
-	// Path is the address's path, escaped, e.g. "/Galaxy/galaxy".
+	// Path is the address's path, escaped, e.g. "/Infra/prod".
 	Path string
 
 	// Vault and Item name the 1Password vault and item.
