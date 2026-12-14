@@ -4,13 +4,6 @@
 
 optf is a drop-in for the `terraform` binary. You run `optf plan`, `optf apply` and every other command just as you would with Terraform, and optf keeps the workspace's state and its secret variables together in one 1Password document.
 
-## Made for one person
-
-optf is made for one person working on a workspace, not (yet) for teams.
-
-- **The lock is local.** While optf uses a document, it locks a file in your cache directory (`optf/locks`). A second optf on the same machine is turned away at once, and the lock goes away when optf exits, however it exits, so there is never anything to unlock. Other machines don't see it.
-- **Writes can race.** Before it writes the state, optf checks that no one else changed the document in the meantime. As 1Password has no compare-and-swap, a short window between that check and the write remains.
-
 ## Install
 
 ```sh
@@ -59,6 +52,13 @@ optf sec set github_app_key < key.pem
 ```
 
 `set -json` and `del` write the document once, so 1Password asks only once. Commands that need no state, such as `fmt`, `validate` and `version`, run without opening 1Password.
+
+## Made for one person
+
+optf is made for one person working on a workspace, not (yet) for teams.
+
+- **The lock is local.** While optf uses a document, it locks a file in your cache directory (`optf/locks`). A second optf on the same machine is turned away at once, and the lock goes away when optf exits, however it exits, so there is never anything to unlock. Other machines don't see it.
+- **Writes can race.** Before it writes the state, optf checks that no one else changed the document in the meantime. As 1Password has no compare-and-swap, a short window between that check and the write remains.
 
 ## Keeping secrets out of sight
 
