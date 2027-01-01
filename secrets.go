@@ -84,7 +84,7 @@ func (a *App) secrets(inv Invocation) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	manager := NewManager(store)
+	manager := NewManager(store, a.logf)
 	doc, exists, err := manager.Load(ctx)
 	if err != nil {
 		return 1, err

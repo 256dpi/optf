@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -114,8 +115,9 @@ func TestApp(t *testing.T) {
 	require.Equal(t, 0, code)
 	assert.Equal(t, "NAME    STATUS\nsecret  set\n", ta.stdout.String())
 
-	// apply, storing the state and masking the leaked output
-	saves := ta.store.saves
+	// apply, storing the state and masking the leaked output, and reading
+	// the document once
+	saves, loads := ta.store.saves, ta.store.loads
 	code, err = ta.run("", "apply", "-input=false", "-auto-approve")
 	require.NoError(t, err)
 	require.Equal(t, 0, code, ta.stdout.String()+ta.stderr.String())
@@ -123,6 +125,7 @@ func TestApp(t *testing.T) {
 	assert.Contains(t, ta.stdout.String(), `leak = "`+concealed+`"`)
 	assert.NotContains(t, ta.stdout.String()+ta.stderr.String(), testSecret)
 	assert.Greater(t, ta.store.saves, saves)
+	assert.Equal(t, loads+1, ta.store.loads)
 	doc := ta.store.document(t)
 	require.NotNil(t, doc.Header.State)
 	assert.Equal(t, uint64(1), doc.Header.State.Serial)
@@ -158,6 +161,48 @@ func TestApp(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 0, code)
 	assert.Empty(t, ta.store.document(t).Header.Secrets)
+}
+
+func TestAppOffline(t *testing.T) {
+	ta := newTestApp(t, true)
+	shortDelays(t, time.Millisecond, time.Millisecond)
+
+	// a run sees short failures through
+	ta.store.offline = 2
+	code, err := ta.run("", "init", "-input=false")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	assert.Contains(t, ta.stderr.String(), "reading the document failed, trying again in 1ms: offline")
+	assert.Contains(t, ta.stderr.String(), "reading the document worked on attempt 3")
+	code, err = ta.run(testSecret, "sec", "set", "secret")
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+
+	// it gives up in the end, before running Terraform
+	ta.store.offline = -1
+	code, err = ta.run("", "apply", "-input=false", "-auto-approve")
+	assert.Equal(t, 1, code)
+	assert.ErrorContains(t, err, "offline")
+	assert.Empty(t, ta.stdout.String())
+
+	// a state that cannot be stored ends in errored.tfstate, and Terraform
+	// does not repeat what optf has
+	ta.store.offline = 0
+	ta.store.noSaves = true
+	saves := ta.store.saves
+	code, err = ta.run("", "apply", "-input=false", "-auto-approve")
+	require.NoError(t, err)
+	assert.Equal(t, 1, code)
+	assert.Equal(t, saves+3, ta.store.saves)
+	assert.Contains(t, ta.stderr.String(), "the state could not be stored and was saved to errored.tfstate")
+	assert.FileExists(t, filepath.Join(ta.dir, "errored.tfstate"))
+
+	// back online, it can be stored
+	ta.store.noSaves = false
+	code, err = ta.run("", "state", "push", filepath.Join(ta.dir, "errored.tfstate"))
+	require.NoError(t, err)
+	assert.Equal(t, 0, code, ta.stderr.String())
+	assert.Contains(t, string(ta.store.document(t).State), `"type": "terraform_data"`)
 }
 
 func TestAppRefusesInsensitive(t *testing.T) {

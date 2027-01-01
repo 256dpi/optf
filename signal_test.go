@@ -47,25 +47,39 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fileStore keeps a document in a file, in place of 1Password.
+// fileStore keeps a document in a file, in place of 1Password. It is offline
+// while a second file with the suffix .offline exists.
 type fileStore struct {
 	path string
 }
 
-func (s *fileStore) Load(context.Context) ([]byte, bool, error) {
-	data, err := os.ReadFile(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	return data, err == nil, err
+func (s *fileStore) Revision(ctx context.Context) (string, error) {
+	_, revision, err := s.Load(ctx)
+	return revision, err
 }
 
-func (s *fileStore) Save(_ context.Context, data []byte) error {
+func (s *fileStore) Load(context.Context) ([]byte, string, error) {
+	if _, err := os.Stat(s.path + ".offline"); err == nil {
+		return nil, "", errOffline
+	}
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", nil
+	} else if err != nil {
+		return nil, "", err
+	}
+	return data, digest(data), nil
+}
+
+func (s *fileStore) Save(_ context.Context, data []byte) (string, error) {
+	if _, err := os.Stat(s.path + ".offline"); err == nil {
+		return "", errOffline
+	}
 	err := os.WriteFile(s.path+".tmp", data, 0600)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(s.path+".tmp", s.path)
+	return digest(data), os.Rename(s.path+".tmp", s.path)
 }
 
 // slowConfig creates one resource at once and then takes a while on another.
@@ -182,6 +196,37 @@ func TestInterruptPipes(t *testing.T) {
 
 	// optf served until Terraform stored its state, and released its lock
 	assert.Contains(t, out.String(), "Interrupt received")
+	p.unlocked()
+	doc := p.document()
+	require.NotNil(t, doc.Header.State)
+	assert.Contains(t, string(doc.State), `"name": "a"`)
+	assert.NoFileExists(t, filepath.Join(p.dir, "errored.tfstate"))
+}
+
+func TestInterruptTwiceOffline(t *testing.T) {
+	p := newProcess(t)
+
+	// start an apply, and lose the connection while it runs
+	var out syncBuffer
+	cmd := p.command("apply", "-input=false", "-auto-approve")
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, cmd.Start())
+	waitFor(t, &out, "terraform_data.b: Provisioning with 'local-exec'")
+	require.NoError(t, os.WriteFile(p.store+".offline", nil, 0600))
+
+	// the first interrupt has Terraform store its state, which fails, and the
+	// second one ends Terraform at once
+	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGINT))
+	waitFor(t, &out, "the document failed, trying again in")
+	require.NoError(t, syscall.Kill(-cmd.Process.Pid, syscall.SIGINT))
+	waitFor(t, &out, "optf: still storing the state")
+
+	// back online, optf stores the state it was left with
+	require.NoError(t, os.Remove(p.store+".offline"))
+	assert.Error(t, cmd.Wait())
+	assert.Contains(t, out.String(), "the document worked on attempt")
 	p.unlocked()
 	doc := p.document()
 	require.NotNil(t, doc.Header.State)

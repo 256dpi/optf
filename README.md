@@ -75,20 +75,20 @@ optf is made for one person working on a workspace, not (yet) for teams.
 
 optf reads the backend address, loads the document from 1Password and serves the state on `127.0.0.1` at the address's port. It then runs Terraform with the secrets passed in as variables. Every request must carry a token made for that run, so no other process can read the state. When Terraform exits, optf stops serving and exits with Terraform's exit code.
 
-The document is one line of JSON with the secrets and a checksum of the state, followed by the state exactly as Terraform wrote it:
+The document is one line of JSON with the secrets and a checksum of the state, followed by the state exactly as Terraform wrote it, compressed with gzip:
 
 ```
-{"optf":1,"secrets":{"stripe_key":"sk_live_…"},"state":{"size":2841127,"md5":"…","serial":812,"lineage":"…"}}
-{
-  "version": 4,
-  …
-}
+{"optf":2,"secrets":{"stripe_key":"sk_live_…"},"state":{"size":2841127,"md5":"…","serial":812,"lineage":"…"}}
+<the state, compressed>
 ```
 
-1Password keeps the item's earlier versions, so an older state can be restored from the app. Without optf, `tail -n +2` on the downloaded document gives you the plain state file.
+1Password keeps the item's earlier versions, so an older state can be restored from the app. Without optf, `tail -n +2 <document> | gunzip` on the downloaded document gives you the plain state file.
 
-- **Writes.** optf writes only when the state changed. If a write fails, Terraform saves the state to `errored.tfstate`, in plain text. Store it with `optf state push errored.tfstate`, then delete the file.
-- **Ctrl-C.** In a terminal, colours, prompts and Ctrl-C work as usual. optf keeps serving until Terraform has stopped and saved its state.
+- **Writes.** optf writes only when the state changed, and reads the document once per run, unless someone else changed it.
+- **Bad connections.** When a call to 1Password fails, optf says so and repeats it, with growing pauses that add up to three minutes. Terraform waits meanwhile.
+- **Failed writes.** If the state still can't be stored, it is saved to `errored.tfstate`, in plain text. Store it with `optf state push errored.tfstate`, then delete the file.
+- **Ctrl-C.** In a terminal, colours, prompts and Ctrl-C work as usual. optf keeps serving until Terraform has stopped and saved its state. If a second Ctrl-C ends Terraform while the state is being stored, optf still finishes storing it.
+- **Older documents.** v0.1.0 kept the state uncompressed. optf still reads such a document and compresses it with the next write, after which v0.1.0 refuses it, so update optf on every machine.
 
 ## Development
 

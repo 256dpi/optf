@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,11 @@ type testServer struct {
 	t      *testing.T
 	store  *memoryStore
 	server *Server
-	logs   []string
+	logs   syncBuffer
+}
+
+func (ts *testServer) logf(format string, args ...any) {
+	_, _ = fmt.Fprintf(&ts.logs, format+"\n", args...)
 }
 
 func newTestServer(t *testing.T) *testServer {
@@ -31,14 +36,12 @@ func newTestServer(t *testing.T) *testServer {
 	ts.store.write(t, func(*Document) {})
 
 	// load document
-	manager := NewManager(ts.store)
+	manager := NewManager(ts.store, ts.logf)
 	_, _, err := manager.Load(context.Background())
 	require.NoError(t, err)
 
 	// start server
-	ts.server, err = StartServer(cfg, manager, func(format string, args ...any) {
-		ts.logs = append(ts.logs, fmt.Sprintf(format, args...))
-	})
+	ts.server, err = StartServer(cfg, manager, ts.logf)
 	require.NoError(t, err)
 	t.Cleanup(ts.server.Close)
 
@@ -109,7 +112,7 @@ func TestServerConflict(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Nil(t, ts.store.document(t).State)
 	assert.Equal(t, "b", ts.store.document(t).Header.Secrets["a"])
-	assert.Contains(t, strings.Join(ts.logs, "\n"), "the document changed in 1Password")
+	assert.Contains(t, ts.logs.String(), "the document changed in 1Password")
 }
 
 func TestServerChecks(t *testing.T) {
@@ -134,4 +137,27 @@ func TestServerChecks(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status)
 	status, _ = ts.do("DELETE", "", nil)
 	assert.Equal(t, http.StatusMethodNotAllowed, status)
+}
+
+func TestServerAbandoned(t *testing.T) {
+	shortDelays(t, 200*time.Millisecond)
+	ts := newTestServer(t)
+	ts.store.mutex.Lock()
+	ts.store.offline = -1
+	ts.store.mutex.Unlock()
+
+	// Terraform goes away while its write is repeated
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, "POST", ts.server.config.Address, strings.NewReader(testState))
+	require.NoError(t, err)
+	req.SetBasicAuth("optf", ts.server.token)
+	req.Header.Set("Content-MD5", digest([]byte(testState)))
+	time.AfterFunc(100*time.Millisecond, cancel)
+	_, err = http.DefaultClient.Do(req)
+	require.ErrorIs(t, err, context.Canceled)
+
+	// the write is seen through, and the state kept when it fails
+	ts.server.Close()
+	assert.Contains(t, ts.logs.String(), "could not store the state: offline")
+	assert.Equal(t, testState, string(ts.server.Abandoned()))
 }

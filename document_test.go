@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,11 +30,13 @@ func TestDocumentRoundTrip(t *testing.T) {
 	data, err := doc.Encode()
 	require.NoError(t, err)
 
-	// one header line, then the state byte for byte
+	// one header line, then the compressed state, byte for byte
 	line, rest, ok := bytes.Cut(data, []byte("\n"))
 	require.True(t, ok)
-	assert.NotContains(t, string(line), "\n")
-	assert.Equal(t, testState, string(rest))
+	assert.Contains(t, string(line), `{"optf":2,`)
+	state, err := decompress(rest)
+	require.NoError(t, err)
+	assert.Equal(t, testState, string(state))
 
 	parsed, err := ParseDocument(data)
 	require.NoError(t, err)
@@ -50,7 +53,7 @@ func TestDocumentEmpty(t *testing.T) {
 
 	data, err := doc.Encode()
 	require.NoError(t, err)
-	assert.Equal(t, `{"optf":1,"secrets":{},"state":null}`+"\n", string(data))
+	assert.Equal(t, `{"optf":2,"secrets":{},"state":null}`+"\n", string(data))
 
 	doc, err = ParseDocument(data)
 	require.NoError(t, err)
@@ -66,20 +69,29 @@ func TestDocumentDamaged(t *testing.T) {
 
 	// truncated
 	_, err = ParseDocument(data[:len(data)-3])
-	assert.ErrorContains(t, err, "damaged document: the state has")
+	assert.ErrorContains(t, err, "damaged document: the state does not decompress")
 
 	// changed
-	changed := bytes.Replace(data, []byte(`"serial": 7`), []byte(`"serial": 8`), 1)
+	changed := bytes.Clone(data)
+	changed[len(changed)-20] ^= 1
+	_, err = ParseDocument(changed)
+	assert.ErrorContains(t, err, "damaged document: the state does not decompress")
+
+	// another state than the header records
+	changed = bytes.Replace(data, []byte(doc.Header.State.MD5), []byte(digest(nil)), 1)
 	_, err = ParseDocument(changed)
 	assert.ErrorContains(t, err, "does not match the MD5")
+	changed = bytes.Replace(data, []byte(`"size":`), []byte(`"size":1`), 1)
+	_, err = ParseDocument(changed)
+	assert.ErrorContains(t, err, "damaged document: the state has")
 
 	// state without header record
 	_, err = ParseDocument([]byte(`{"optf":1,"secrets":{},"state":null}` + "\n{}"))
 	assert.ErrorContains(t, err, "records none")
 
 	// unknown format
-	_, err = ParseDocument([]byte(`{"optf":2}`))
-	assert.ErrorContains(t, err, "unknown document format 2")
+	_, err = ParseDocument([]byte(`{"optf":3}`))
+	assert.ErrorContains(t, err, "unknown document format 3, this optf reads up to 2")
 
 	// not JSON
 	_, err = ParseDocument([]byte("hello\n"))
@@ -94,5 +106,26 @@ func TestDocumentOldLock(t *testing.T) {
 
 	data, err := doc.Encode()
 	require.NoError(t, err)
-	assert.Equal(t, `{"optf":1,"secrets":{"a":"b"},"state":null}`+"\n", string(data))
+	assert.Equal(t, `{"optf":2,"secrets":{"a":"b"},"state":null}`+"\n", string(data))
+}
+
+func TestDocumentPlain(t *testing.T) {
+	// a document from before the compression still reads
+	line := fmt.Sprintf(`{"optf":1,"secrets":{"a":"b"},"state":{"size":%d,"md5":%q,"serial":7,"lineage":"abc-123"}}`, len(testState), digest([]byte(testState)))
+	doc, err := ParseDocument([]byte(line + "\n" + testState))
+	require.NoError(t, err)
+	assert.Equal(t, testState, string(doc.State))
+	assert.Equal(t, "b", doc.Header.Secrets["a"])
+
+	// and is compressed when it is next written
+	data, err := doc.Encode()
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `{"optf":2,`)
+	parsed, err := ParseDocument(data)
+	require.NoError(t, err)
+	assert.Equal(t, doc, parsed)
+
+	// its state is checked too
+	_, err = ParseDocument([]byte(line + "\n" + testState[1:]))
+	assert.ErrorContains(t, err, "damaged document: the state has")
 }

@@ -51,33 +51,45 @@ type onePasswordStore struct {
 	current *onepassword.Item
 }
 
-// Load implements the Store interface.
-func (s *onePasswordStore) Load(ctx context.Context) ([]byte, bool, error) {
+// Revision implements the Store interface. It gets the item alone, a few
+// kilobytes, and leaves its file.
+func (s *onePasswordStore) Revision(ctx context.Context) (string, error) {
 	// find item
 	item, ok, err := s.find(ctx)
 	if err != nil || !ok {
-		return nil, false, err
+		return "", err
 	}
 
 	// check item
 	if item.Category != onepassword.ItemCategoryDocument || item.Document == nil {
-		return nil, false, fmt.Errorf("1Password: the item %s/%s is not a document", s.vault, s.item)
-	}
-
-	// read file
-	data, err := s.client.Items().Files().Read(ctx, item.VaultID, item.ID, *item.Document)
-	if err != nil {
-		return nil, false, fmt.Errorf("1Password: %w", err)
+		return "", fmt.Errorf("1Password: the item %s/%s is not a document", s.vault, s.item)
 	}
 
 	// keep item for the next save
 	s.current = &item
 
-	return data, true, nil
+	return itemRevision(item), nil
+}
+
+// Load implements the Store interface.
+func (s *onePasswordStore) Load(ctx context.Context) ([]byte, string, error) {
+	// get item
+	revision, err := s.Revision(ctx)
+	if err != nil || revision == "" {
+		return nil, "", err
+	}
+
+	// read file
+	data, err := s.client.Items().Files().Read(ctx, s.current.VaultID, s.current.ID, *s.current.Document)
+	if err != nil {
+		return nil, "", callError(err)
+	}
+
+	return data, revision, nil
 }
 
 // Save implements the Store interface.
-func (s *onePasswordStore) Save(ctx context.Context, data []byte) error {
+func (s *onePasswordStore) Save(ctx context.Context, data []byte) (string, error) {
 	// prepare file
 	file := onepassword.DocumentCreateParams{
 		Name:    s.item,
@@ -87,7 +99,7 @@ func (s *onePasswordStore) Save(ctx context.Context, data []byte) error {
 	// create item if missing
 	if s.current == nil {
 		if s.vaultID == "" {
-			return errors.New("1Password: the vault is not resolved")
+			return "", errors.New("1Password: the vault is not resolved")
 		}
 		item, err := s.client.Items().Create(ctx, onepassword.ItemCreateParams{
 			Category: onepassword.ItemCategoryDocument,
@@ -96,21 +108,21 @@ func (s *onePasswordStore) Save(ctx context.Context, data []byte) error {
 			Document: &file,
 		})
 		if err != nil {
-			return fmt.Errorf("1Password: %w", err)
+			return "", callError(err)
 		}
 		s.itemID = item.ID
 		s.current = &item
-		return nil
+		return itemRevision(item), nil
 	}
 
 	// replace file
 	item, err := s.client.Items().Files().ReplaceDocument(ctx, *s.current, file)
 	if err != nil {
-		return fmt.Errorf("1Password: %w", err)
+		return "", callError(err)
 	}
 	s.current = &item
 
-	return nil
+	return itemRevision(item), nil
 }
 
 func (s *onePasswordStore) find(ctx context.Context) (onepassword.Item, bool, error) {
@@ -118,7 +130,7 @@ func (s *onePasswordStore) find(ctx context.Context) (onepassword.Item, bool, er
 	if s.vaultID == "" {
 		vaults, err := s.client.Vaults().List(ctx)
 		if err != nil {
-			return onepassword.Item{}, false, fmt.Errorf("1Password: %w", err)
+			return onepassword.Item{}, false, callError(err)
 		}
 		var ids []string
 		for _, vault := range vaults {
@@ -138,7 +150,7 @@ func (s *onePasswordStore) find(ctx context.Context) (onepassword.Item, bool, er
 	if s.itemID == "" {
 		items, err := s.client.Items().List(ctx, s.vaultID)
 		if err != nil {
-			return onepassword.Item{}, false, fmt.Errorf("1Password: %w", err)
+			return onepassword.Item{}, false, callError(err)
 		}
 		var ids []string
 		for _, item := range items {
@@ -158,8 +170,35 @@ func (s *onePasswordStore) find(ctx context.Context) (onepassword.Item, bool, er
 	// get item
 	item, err := s.client.Items().Get(ctx, s.vaultID, s.itemID)
 	if err != nil {
-		return onepassword.Item{}, false, fmt.Errorf("1Password: %w", err)
+		return onepassword.Item{}, false, callError(err)
 	}
 
 	return item, true, nil
+}
+
+// itemRevision returns an item's version and the ID of its file, so that two
+// writes that started from the same version still differ.
+func itemRevision(item onepassword.Item) string {
+	var file string
+	if item.Document != nil {
+		file = item.Document.ID
+	}
+	return fmt.Sprintf("%d/%s", item.Version, file)
+}
+
+// callError returns the error of a failed call to 1Password. The SDK does not
+// tell a lost connection from other failures, so all but those it names count
+// as transient.
+func callError(err error) error {
+	// wrap error
+	wrapped := fmt.Errorf("1Password: %w", err)
+
+	// check for errors that stay
+	var limit *onepassword.RateLimitExceededError
+	var auth *onepassword.AuthExpiredError
+	if errors.As(err, &limit) || errors.As(err, &auth) {
+		return wrapped
+	}
+
+	return &TransientError{Err: wrapped}
 }

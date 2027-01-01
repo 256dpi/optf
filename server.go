@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,6 +25,9 @@ type Server struct {
 	logf     func(format string, args ...any)
 	listener net.Listener
 	server   *http.Server
+
+	mutex     sync.Mutex
+	abandoned []byte
 }
 
 // StartServer starts serving the state. Every request must carry a token as
@@ -64,17 +69,37 @@ func StartServer(cfg *Config, manager *Manager, logf func(format string, args ..
 }
 
 // Env returns the environment that gives Terraform's http backend the token.
-// The state address comes from the configuration.
+// The state address comes from the configuration. Terraform is not to repeat a
+// failed request, as the manager has already repeated what may succeed.
 func (s *Server) Env() []string {
 	return []string{
 		"TF_HTTP_USERNAME=optf",
 		"TF_HTTP_PASSWORD=" + s.token,
+		"TF_HTTP_RETRY_MAX=0",
 	}
 }
 
-// Close stops serving.
+// Close stops serving, once a write still under way is done: a second Ctrl-C
+// ends Terraform at once, and leaves the state it was storing with optf alone.
 func (s *Server) Close() {
-	_ = s.server.Close()
+	// say what takes a while
+	timer := time.AfterFunc(time.Second, func() {
+		s.logf("still storing the state")
+	})
+	defer timer.Stop()
+
+	// stop server
+	_ = s.server.Shutdown(context.Background())
+}
+
+// Abandoned returns the state that could not be stored after Terraform had
+// gone, and so could not save it itself, or nil.
+func (s *Server) Abandoned() []byte {
+	// acquire mutex
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+
+	return s.abandoned
 }
 
 // ServeHTTP implements the http.Handler interface.
@@ -132,14 +157,20 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// store state, unless identical, checking for another write first
-	err = s.manager.Update(r.Context(), true, func(doc *Document) (bool, error) {
+	// store state, unless identical, checking for another write first, even
+	// if Terraform goes away meanwhile
+	err = s.manager.Update(context.WithoutCancel(r.Context()), true, func(doc *Document) (bool, error) {
 		if doc.Header.State != nil && doc.Header.State.MD5 == sum {
 			return false, nil
 		}
 		return true, doc.SetState(body)
 	})
 	if err != nil {
+		if r.Context().Err() != nil {
+			s.mutex.Lock()
+			s.abandoned = body
+			s.mutex.Unlock()
+		}
 		s.fail(w, "store the state", err)
 		return
 	}
@@ -151,8 +182,7 @@ func (s *Server) fail(w http.ResponseWriter, action string, err error) {
 	// log error, as Terraform shows only the status
 	s.logf("could not %s: %s", action, err)
 
-	// respond with a conflict, which Terraform does not retry, or an error,
-	// which it does
+	// respond with a conflict or an error
 	status := http.StatusInternalServerError
 	if errors.Is(err, ErrConflict) {
 		status = http.StatusConflict

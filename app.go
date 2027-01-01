@@ -137,7 +137,7 @@ func (a *App) run(inv Invocation) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	manager := NewManager(store)
+	manager := NewManager(store, a.logf)
 	doc, exists, err := manager.Load(ctx)
 	if err != nil {
 		return 1, err
@@ -176,10 +176,20 @@ func (a *App) run(inv Invocation) (int, error) {
 	code, err := a.runEngine(cfg.Engine, inv.Args, environment(os.Environ(), server.Env(), doc.Header.Secrets), values(doc.Header.Secrets))
 	server.Close()
 
-	// point at a state Terraform could not store
-	info, statErr := os.Stat(filepath.Join(inv.Dir, "errored.tfstate"))
+	// save a state that could not be stored after Terraform had gone, as
+	// Terraform does itself otherwise
+	errored := filepath.Join(inv.Dir, "errored.tfstate")
+	if state := server.Abandoned(); state != nil {
+		err := os.WriteFile(errored, state, 0600)
+		if err != nil {
+			a.logf("could not save the state: %s", err)
+		}
+	}
+
+	// point at a state that could not be stored
+	info, statErr := os.Stat(errored)
 	if statErr == nil && info.ModTime().After(started) {
-		a.logf("Terraform could not store its state and saved it to errored.tfstate, in plain text; store it with optf state push errored.tfstate, then delete the file")
+		a.logf("the state could not be stored and was saved to errored.tfstate, in plain text; store it with optf state push errored.tfstate, then delete the file")
 	}
 
 	return code, err
